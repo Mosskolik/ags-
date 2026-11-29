@@ -33,6 +33,7 @@
   function scheduleNativeSoon() { if (!isNative) return; clearTimeout(nativeT); nativeT = setTimeout(scheduleNative, 1200); }
   /** Telefonun kendi alarm sistemine bildirim kurar: uygulama kapalıyken de çalar. */
   async function scheduleNative(askPermission = false) {
+    await nativeTimerAlarms();
     const LN = plugin('LocalNotifications'); if (!LN) return 'none';
     try {
       const pend = await LN.getPending();
@@ -63,15 +64,6 @@
         }
       }
       const H = plugin('Hedef'); const useAlarm = !!(H && H.scheduleAlarm);
-      if (useAlarm) { H.cancelAlarm({ id: 1 }).catch(() => {}); H.cancelAlarm({ id: 3 }).catch(() => {}); }
-      if (useAlarm && S.timer && S.timer.running && !S.timer.alerted) {
-        const end = S.timer.startedAt + S.timer.target * 60000 - S.timer.acc;
-        if (end > Date.now()) H.scheduleAlarm({ id: 1, at: end, kind: 'timeup', title: `⏰ ${S.timer.target} dakika doldu — mola zamanı!`, body: `${subjName(S.timer.subjectId)} bitti, harika çalıştın! Kaydet ve ${S.profile.brk || 10} dk mola ver.` }).catch(() => {});
-      }
-      if (useAlarm && S.brk && S.brk.endsAt > Date.now()) {
-        const nb = nextBlockToday();
-        H.scheduleAlarm({ id: 3, at: S.brk.endsAt, kind: 'breakend', title: '☕ Mola bitti!', body: nb ? `Sıradaki: ${nb.start} ${subjName(nb.subjectId)}. Hadi sayacı başlat 🐴` : 'Hadi, bir blok daha! Sayacı başlat 🐴' }).catch(() => {});
-      }
       if (!useAlarm && S.timer && S.timer.running && !S.timer.alerted) {
         const end = new Date(S.timer.startedAt + S.timer.target * 60000 - S.timer.acc);
         if (end > new Date()) list.push({ id: 1, ...alarmExtra, title: `⏰ ${S.timer.target} dakika doldu — mola zamanı!`, body: `${subjName(S.timer.subjectId)} bitti, harika çalıştın! Uygulamayı açıp kaydet ve ${S.profile.brk || 10} dk mola ver.`, schedule: { at: end, allowWhileIdle: true } });
@@ -175,6 +167,7 @@
         location.hash = '#' + r.tab;
         if (r.reason && r.reason.startsWith('strict')) setTimeout(() => showStrictAngry(r.reason, r.message), 350);
         else if (r.reason === 'timeup' || r.reason === 'breakend') setTimeout(() => { render(); checkTimers(); }, 300);
+        else if (r.reason === 'test') setTimeout(() => { alarmTone(); openModal(`<div class="summary win timeup"><p class="eyebrow">Test alarmı</p><div class="horse-anim">${window.Mascot ? window.Mascot.svg('happy', 200, 'test', mascotLook()) : ''}</div><h3>✅ Alarm çalıştı!</h3><p class="sum-quote">Uygulama kendiliğinden açıldıysa her şey hazır: sayaç bitince de böyle açılacak.</p><div class="btn-row end"><button class="btn" value="ok">Harika</button></div></div>`, () => {}); }, 300);
         else if (r.message) setTimeout(() => toast(r.message, 6000), 300);
       }
     } catch (e) { /* yok */ }
@@ -190,6 +183,10 @@
     set('st-overlay', st.overlay, 'verildi', 'gerekli');
     set('st-guard', st.guardRunning, 'çalışıyor', 'kapalı');
     set('st-media', st.media, 'verildi', 'gerekli');
+    set('al-notif', st.notif, 'verildi', 'gerekli');
+    set('al-exact', st.exact, 'verildi', 'gerekli');
+    set('al-fsi', st.fsi, 'verildi', 'gerekli');
+    set('al-overlay', st.overlay, 'verildi', 'gerekli');
     const lm = document.getElementById('last-media');
     if (lm) {
       if (st.lastTitle) {
@@ -242,6 +239,22 @@
       for (const m of window.Mascot.MOODS) await H.saveMascot({ mood: m, data: await window.Mascot.png(m, mascotLook(), 264) });
       S.widgetLookKey = key; save();
     } catch (e) { /* widget varsayılan görselle kalır */ }
+  }
+
+  /** Sayaç ve mola bitişine çalar saat alarmı kurar (bildirim izninden bağımsız). */
+  async function nativeTimerAlarms() {
+    const H = plugin('Hedef'); if (!H || !H.scheduleAlarm) return;
+    try {
+      await H.cancelAlarm({ id: 1 }); await H.cancelAlarm({ id: 3 });
+      if (S.timer && S.timer.running && !S.timer.alerted) {
+        const end = S.timer.startedAt + S.timer.target * 60000 - S.timer.acc;
+        if (end > Date.now()) await H.scheduleAlarm({ id: 1, at: end, kind: 'timeup', title: `⏰ ${S.timer.target} dakika doldu — mola zamanı!`, body: `${subjName(S.timer.subjectId)} bitti, harika çalıştın! Kaydet ve ${S.profile.brk || 10} dk mola ver.` });
+      }
+      if (S.brk && S.brk.endsAt > Date.now()) {
+        const nb = nextBlockToday();
+        await H.scheduleAlarm({ id: 3, at: S.brk.endsAt, kind: 'breakend', title: '☕ Mola bitti!', body: nb ? `Sıradaki: ${nb.start} ${subjName(nb.subjectId)}. Hadi sayacı başlat 🐴` : 'Hadi, bir blok daha! Sayacı başlat 🐴' });
+      }
+    } catch (e) { /* alarm kurulamadı */ }
   }
 
   async function nativeShareFile(name, text) {
@@ -991,7 +1004,7 @@
           <label>Konu<select id="t-topic" ${t ? 'disabled' : ''}>${topicOptions(sid, t?.topicId)}</select></label>
         </div>
         <div class="field-row">
-          <label>Süre (dk)<select id="t-target" ${t ? 'disabled' : ''}>${[25, 30, 40, 50, 60, 90, 110].map((m) => `<option ${m === target ? 'selected' : ''}>${m}</option>`).join('')}</select></label>
+          <label>Süre (dk)<select id="t-target" ${t ? 'disabled' : ''}>${[1, 25, 30, 40, 50, 60, 90, 110].map((m) => `<option value="${m}" ${m === target ? 'selected' : ''}>${m === 1 ? '1 (test)' : m}</option>`).join('')}</select></label>
         </div>
         ${window.Mascot ? `<div class="sprint ${t && t.running ? 'running' : ''}">
           <div class="sprint-horse">${window.Mascot.svg(t && t.running ? 'happy' : t ? 'worried' : 'ok', 92, 'sprint', mascotLook())}</div>
@@ -1136,6 +1149,19 @@
       S.awards = S.awards || {}; if (S.awards.exactAsked && !force) return; S.awards.exactAsked = 1; save();
       if (await ask('Alarmın tam zamanında çalması için Android’in “Alarmlar ve hatırlatıcılar” iznini açman gerekiyor. Açılacak ekranda Hedef AGS’ye izin ver.', 'İzni aç')) await LN.changeExactNotificationSetting();
     } catch (e) { /* desteklenmiyor */ }
+  }
+  /** Alarmın çalıp uygulamanın açılması için gereken izinler; eksik olanı bir kez sorar. */
+  async function ensureAlarmPermissions() {
+    if (!isNative) return;
+    const LN = plugin('LocalNotifications');
+    try { if (LN) { const p = await LN.checkPermissions(); if (p.display !== 'granted') await LN.requestPermissions(); } } catch (e) { /* yok */ }
+    await ensureExactAlarms();
+    const st = await nativeStatus(); if (!st) return;
+    S.awards = S.awards || {};
+    if (!st.overlay && !S.awards.alarmOverlayAsked) {
+      S.awards.alarmOverlayAsked = 1; save();
+      if (await ask('Süre dolunca uygulamanın ekrana kendiliğinden gelmesi için “Diğer uygulamaların üzerinde göster” iznini açman gerekiyor.', 'İzni aç')) plugin('Hedef').openOverlaySettings().catch(() => {});
+    }
   }
   function startTimer(subjectId, topicId, target, blockId) {
     S.timer = { subjectId, topicId: topicId || '', target: Number(target) || 50, blockId: blockId || null, running: true, startedAt: Date.now(), acc: 0, date: dkey() };
@@ -1478,7 +1504,7 @@
       <label>Akşam kontrolü<input type="time" name="evening" value="${R.evening}"></label></div>
       <label class="switch"><input type="checkbox" name="blocks" ${R.blocks ? 'checked' : ''}> Her blok başlarken haber ver</label>
       <label class="switch"><input type="checkbox" name="sfx" ${S.profile.sfx !== false ? 'checked' : ''}> Ses efektleri (kişneme, tükürme…)</label>
-      ${isNative ? '<div class="perm-row"><span>Alarmlar ve hatırlatıcılar <small class="muted">(sayaç ve mola alarmı tam zamanında çalsın)</small></span><span></span><button type="button" class="btn sm" data-act="exactAlarm">İzni aç</button></div>' : ''}
+
       <div class="btn-row end"><button type="button" class="btn ghost" data-act="testNotif">Test bildirimi</button><button class="btn">Kaydet</button></div>
       ${isNative ? `<div class="note">Bildirimler telefonunun kendi alarm sistemiyle kurulur: uygulama kapalıyken de gelir. Gelmezse telefon Ayarları → Uygulamalar → Hedef AGS → Bildirimler’i aç ve pil tasarrufu kısıtlamasını kaldır.</div>` : `<div class="note">
         <b>Önemli:</b> Tarayıcı bildirimleri uygulama açıkken ya da arka planda çalışırken gelir. Telefonun kapalıyken bile
@@ -1490,6 +1516,19 @@
     </form>
 
     ${isNative ? nativeSettingsHTML() : ''}
+    ${isNative ? `<section class="card">
+      <div class="card-h"><h3>⏰ Sayaç alarmı</h3></div>
+      <p class="muted small">Süre dolunca alarmın çalması ve uygulamanın ekrana kendiliğinden gelmesi için aşağıdakilerin hepsi <b>“verildi”</b> olmalı.</p>
+      <div class="perm-row"><span>Bildirimler</span><span class="chip" id="al-notif">…</span><button type="button" class="btn sm" data-act="alNotif">Aç</button></div>
+      <div class="perm-row"><span>Alarmlar ve hatırlatıcılar <small class="muted">(tam zamanında çalsın)</small></span><span class="chip" id="al-exact">…</span><button type="button" class="btn sm" data-act="exactAlarm">Aç</button></div>
+      <div class="perm-row"><span>Tam ekran bildirim <small class="muted">(ekran kilitliyken açılsın)</small></span><span class="chip" id="al-fsi">…</span><button type="button" class="btn sm" data-act="alFsi">Aç</button></div>
+      <div class="perm-row"><span>Diğer uygulamaların üzerinde göster <small class="muted">(uygulama öne gelsin)</small></span><span class="chip" id="al-overlay">…</span><button type="button" class="btn sm" data-act="permOverlay">Aç</button></div>
+      <div class="note"><b>Xiaomi / HyperOS için ayrıca:</b> “Uygulama bilgisi”ni aç →
+        <b>Otomatik başlatma</b>’yı aç · <b>Pil tasarrufu → Kısıtlama yok</b> · <b>Diğer izinler → Arka planda çalışırken açılır pencereleri göster</b> ve <b>Kilit ekranında göster → İzin ver</b>.
+        Ayrıca son kullanılanlar ekranında Hedef AGS’yi aşağı çekip <b>kilitle</b> 🔒; yoksa uygulamayı kaydırıp kapatınca Xiaomi alarmı siler.
+        <div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm" data-act="alAppInfo">Uygulama bilgisini aç</button><button type="button" class="btn sm" data-act="alTest">🔔 1 dk test alarmı</button></div></div>
+    </section>` : ''}
+
     <form class="card" data-form="subjects">
       <div class="card-h"><h3>Çalıştığım dersler</h3></div>
       <p class="muted small">İşareti kaldırdığın derslere program blok ayırmaz; Konular, Analiz ve ders seçimlerinde görünmez. Geçmiş çalışma kayıtların silinmez.</p>
@@ -1776,7 +1815,7 @@
     tStart() {
       const sid = $('#t-subject').value; S.brk = null; cancelNativeAlarm(3);
       startTimer(sid, $('#t-topic').value, $('#t-target').value, nextBlockToday()?.subjectId === sid ? nextBlockToday().id : null); render();
-      ensureExactAlarms();
+      nativeTimerAlarms(); ensureAlarmPermissions();
     },
     tPause() { const t = S.timer; t.acc += Date.now() - t.startedAt; t.running = false; save(); render(); },
     tResume() { const t = S.timer; t.startedAt = Date.now(); t.running = true; save(); render(); },
@@ -1836,6 +1875,16 @@
     async permUsage() { try { await plugin('Hedef').openUsageSettings(); toast('Listede Hedef AGS’yi bul ve izin ver, sonra geri dön.', 5000); } catch (e) { /* yok */ } },
     async permOverlay() { try { await plugin('Hedef').openOverlaySettings(); } catch (e) { /* yok */ } },
     exactAlarm() { ensureExactAlarms(true); },
+    async alNotif() { try { await plugin('Hedef').openAppNotificationSettings(); } catch (e) { /* yok */ } },
+    async alFsi() { try { await plugin('Hedef').openFullScreenSettings(); } catch (e) { toast('Bu Android sürümünde ayrıca izin gerekmiyor.'); } },
+    async alAppInfo() { try { await plugin('Hedef').openAppDetails(); } catch (e) { /* yok */ } },
+    async alTest() {
+      const H = plugin('Hedef'); if (!H) return;
+      try {
+        await H.scheduleAlarm({ id: 4, at: Date.now() + 60000, kind: 'test', title: '🔔 Test alarmı', body: 'Alarm çalıştı! Dokununca uygulama açılır.' });
+        toast('Test alarmı 1 dakika sonra çalacak. Şimdi uygulamayı kapat (ana ekrana dön) ve bekle.', 7000);
+      } catch (e) { toast('Test alarmı kurulamadı.'); }
+    },
     async permMedia() { try { await plugin('Hedef').openMediaSettings(); toast('Listede Hedef AGS’yi bul ve izin ver, sonra geri dön.', 5000); } catch (e) { /* yok */ } },
     addChannel(el) {
       const ch = el.dataset.ch; if (!ch) return; S.guard.media = S.guard.media || { enabled: true, channels: [] };

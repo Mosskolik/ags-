@@ -81,7 +81,7 @@ public class TimerAlarmReceiver extends BroadcastReceiver {
         if (kind == null) kind = "timeup";
         String title = intent.getStringExtra(EXTRA_TITLE);
         String body = intent.getStringExtra(EXTRA_BODY);
-        int id = "breakend".equals(kind) ? 3 : 1;
+        int id = "breakend".equals(kind) ? 3 : "test".equals(kind) ? 4 : 1;
 
         HedefState.prefs(c).edit().putString("openTab", "study").putString("openReason", kind).putString("openMsg", "").apply();
         createChannel(c);

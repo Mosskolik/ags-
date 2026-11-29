@@ -108,6 +108,14 @@ public class HedefPlugin extends Plugin {
         r.put("canPinWidget", Build.VERSION.SDK_INT >= 26 && AppWidgetManager.getInstance(ctx()).isRequestPinAppWidgetSupported());
         r.put("widgets", HedefWidget.count(ctx()));
         r.put("media", MediaWatchService.enabled(ctx()));
+        r.put("notif", androidx.core.app.NotificationManagerCompat.from(ctx()).areNotificationsEnabled());
+        r.put("exact", TimerAlarmReceiver.canExact(ctx()));
+        boolean fsi = true;
+        if (Build.VERSION.SDK_INT >= 34) {
+            android.app.NotificationManager nm = (android.app.NotificationManager) ctx().getSystemService(Context.NOTIFICATION_SERVICE);
+            fsi = nm != null && nm.canUseFullScreenIntent();
+        }
+        r.put("fsi", fsi);
         r.put("lastTitle", HedefState.prefs(ctx()).getString("lastMediaTitle", ""));
         r.put("lastChannel", HedefState.prefs(ctx()).getString("lastMediaChannel", ""));
         r.put("lastVerdict", HedefState.prefs(ctx()).getString("lastMediaVerdict", ""));
@@ -127,6 +135,24 @@ public class HedefPlugin extends Plugin {
     @PluginMethod
     public void openUsageSettings(PluginCall call) {
         startSettings(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), call);
+    }
+
+    @PluginMethod
+    public void openAppDetails(PluginCall call) {
+        startSettings(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + ctx().getPackageName())), call);
+    }
+
+    @PluginMethod
+    public void openAppNotificationSettings(PluginCall call) {
+        Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+        i.putExtra(Settings.EXTRA_APP_PACKAGE, ctx().getPackageName());
+        startSettings(i, call);
+    }
+
+    @PluginMethod
+    public void openFullScreenSettings(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 34) { call.reject("gerekmiyor"); return; }
+        startSettings(new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", Uri.parse("package:" + ctx().getPackageName())), call);
     }
 
     @PluginMethod
