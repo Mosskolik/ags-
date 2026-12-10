@@ -338,10 +338,15 @@
       for (const sb of m.subjects || []) if (SUBJECTS_OFF_V1.includes(sb.id)) sb.off = true;
       m.needPlanRegen = true;
     }
+    if (m.migrations.programV1 && !m.migrations.tezYlV1) {
+      m.migrations.tezYlV1 = 1;
+      if (m.profile.ylDays && m.profile.ylDays.length) m.needPlanRegen = true;
+      m.profile.ylDays = []; m.profile.ylStart = undefined; m.profile.ylMinutes = undefined;
+    }
     if (!m.migrations.programV1) {
-      m.migrations.programV1 = 1;
+      m.migrations.programV1 = 1; m.migrations.tezYlV1 = 1;
       m.planMode = 'fixed';
-      m.profile.tezDays = [0, 2, 3]; m.profile.ylDays = m.profile.ylDays || []; m.profile.ylStart = '14:00'; m.profile.ylMinutes = 40;
+      m.profile.tezDays = [0, 2, 3];
       m.profile.weak = ['egitim', 'tarih', 'cografya'];
       for (const sb of m.subjects || []) {
         if (sb.id === 'sayisal') sb.off = false;
@@ -554,7 +559,7 @@
 
   /** Haftalık sabit şablon: hafta içi 6 saat, cumartesi 5, pazar 4 saat; tez/YL saatleri korunur. */
   function generateFixedPlan() {
-    const ph = fixedPhase(); const P = S.profile; const tez = P.tezDays || []; const yl = P.ylDays || [];
+    const ph = fixedPhase(); const P = S.profile; const tez = P.tezDays || []; // tez ve YL tek blok
     const T = toMin; const blocks = [];
     const add = (d, start, minutes, subjectId, kind, extra = {}) => blocks.push({ id: uid(), dow: d, start: typeof start === 'number' ? toHHMM(start) : start, minutes, subjectId, kind, ...extra });
     const tcm = ['tarih', 'cografya', 'tarih', 'cografya', 'mevzuat'];
@@ -567,7 +572,6 @@
       add(i, '11:00', 105, 'tib', fri ? 'odev' : 'fuzem');
       const appts = [];
       if (tez.includes(i)) appts.push({ s: T(P.tezStart || '13:00'), e: T(P.tezStart || '13:00') + (Number(P.tezMinutes) || 50), sid: 'tez', kind: 'yazım' });
-      if (yl.includes(i)) appts.push({ s: T(P.ylStart || '14:00'), e: T(P.ylStart || '14:00') + (Number(P.ylMinutes) || 40), sid: 'yldersler', kind: 'okuma' });
       for (const a of appts) add(i, a.s, a.e - a.s, a.sid, a.kind);
       const items = [{ lunch: true, m: appts.length ? 45 : 60 }, { m: 90, sid: tcm[i], kind: fri ? 'tekrar' : tcmKind, gap: 15 },
         { m: 45, sid: ss[i], kind: fri ? 'tekrar' : 'soru' }, { m: 15, sid: 'tekrar', kind: 'hata' }];
@@ -627,7 +631,7 @@
       case 'analiz': return { sid: 'deneme', title: 'Deneme analizi + hata defteri', sub: 'Her yanlış: soru tipi + neden + doğru bilgi', internal: '#exams', linkLabel: 'Denemeler' };
       case 'hata': return { sid: 'tekrar', title: 'Tekrar ve hata defteri', sub: 'Bugünün yanlışlarını deftere yaz, kısa tekrar' };
       case 'haftalik': return { sid: 'tekrar', title: 'Haftalık tekrar + soru', sub: 'Haftanın konularını tekrar et, karışık soru çöz', internal: '#topics', linkLabel: 'Konular' };
-      case 'yazım': return { sid, title: 'Tez çalışması', sub: 'Tez yazımı / okuma' };
+      case 'yazım': return { sid, title: 'Tez / yüksek lisans çalışması', sub: 'Tez yazımı, okuma, YL çalışması' };
       case 'okuma': return { sid, title: 'Yüksek lisans dersi', sub: 'Ders / okuma / ödev' };
       default: {
         if (sid === 'tib') return oabtSoru();
@@ -1731,12 +1735,8 @@
       <label>Program türü<select name="mode">
         <option value="fixed" ${isFixed() ? 'selected' : ''}>Sabit program (hafta içi 6 sa, cumartesi 5, pazar 4 sa + Fuzem)</option>
         <option value="auto" ${isFixed() ? '' : 'selected'}>Otomatik (uygulama ağırlıklara göre dağıtır)</option></select></label>
-      <h4>Tez günleri <small class="muted">(13:00–13:50)</small></h4>
+      <h4>Tez / yüksek lisans günleri <small class="muted">(13:00–13:50)</small></h4>
       <div class="apps">${DAYS.slice(0, 5).map((d, i) => `<label class="switch"><input type="checkbox" name="tez${i}" ${(S.profile.tezDays || []).includes(i) ? 'checked' : ''}> ${d}</label>`).join('')}</div>
-      <h4>Yüksek lisans ders günleri</h4>
-      <div class="apps">${DAYS.slice(0, 5).map((d, i) => `<label class="switch"><input type="checkbox" name="yl${i}" ${(S.profile.ylDays || []).includes(i) ? 'checked' : ''}> ${d}</label>`).join('')}</div>
-      <div class="field-row"><label>YL ders başlangıcı<input type="time" name="ylStart" value="${esc(S.profile.ylStart || '14:00')}"></label>
-      <label>Süre (dk)<input type="number" name="ylMinutes" min="10" max="240" value="${Number(S.profile.ylMinutes) || 40}"></label></div>
       <h4>Zayıf derslerim</h4>
       <div class="apps">${examSubjects().map((x) => `<label class="switch"><input type="checkbox" name="weak:${x.id}" ${(S.profile.weak || []).includes(x.id) ? 'checked' : ''}> ${esc(x.short)}</label>`).join('')}</div>
       <h4>Soru kaynaklarım <small class="muted">(boş bırakırsan YouTube’da o konunun soru çözümü aranır)</small></h4>
@@ -2222,8 +2222,7 @@
     } else if (form.dataset.form === 'program') {
       S.planMode = f.mode === 'auto' ? 'auto' : 'fixed';
       const days = (pre) => [0, 1, 2, 3, 4].filter((i) => f[pre + i]);
-      S.profile.tezDays = days('tez'); S.profile.ylDays = days('yl');
-      S.profile.ylStart = f.ylStart || '14:00'; S.profile.ylMinutes = clamp(Number(f.ylMinutes) || 40, 10, 240);
+      S.profile.tezDays = days('tez');
       S.profile.weak = examSubjects().map((x) => x.id).filter((id) => f['weak:' + id]);
       S.links = S.links || {};
       for (const x of [...examSubjects()]) { const u = String(f['link:' + x.id] || '').trim(); if (u) S.links[x.id] = u; else delete S.links[x.id]; }
