@@ -437,3 +437,17 @@ a.mascot { color: inherit; text-decoration: none; }
 .break-banner b { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
 .break-banner .btn { margin-left: auto; }
 .summary.timeup .horse-anim { height: 190px; }
+
+/* sabit program: blok linkleri ve Fuzem */
+.block-links { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.lnk { display: inline-flex; align-items: center; gap: 4px; font-size: .8rem; font-weight: 600; padding: 4px 9px; border-radius: 99px; border: 1px solid var(--accent); color: var(--accent); background: var(--surface); text-decoration: none; cursor: pointer; }
+.lnk.warn { border-color: var(--warn); color: var(--warn); }
+.block-body small { display: block; }
+.phases.four { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 900px) { .phases.four { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 520px) { .phases.four { grid-template-columns: 1fr; } }
+code { font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-radius: 5px; }
+
+/* program bloklarında başlığın tamamı görünsün */
+.blocks:not(.compact) .block-body b { white-space: normal; overflow: visible; }
+.blocks:not(.compact) .block { align-items: flex-start; }

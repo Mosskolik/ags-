@@ -164,7 +164,8 @@
       todayMin: minutesOn(k), yesterdayMin: minutesOn(dkey(addDays(today, -1))), goals: S.profile.hours.map((h) => Math.round(h * 60)), streak: streak(),
       timerRunning: !!(S.timer && S.timer.running), timerSubject: S.timer ? (subj(S.timer.subjectId)?.short || '') : '',
       doneToday: Object.keys(S.done).filter((x) => x.startsWith(k + '|')).map((x) => x.slice(11)),
-      blocks: S.plan.blocks.map((b) => ({ id: b.id, dow: b.dow, start: b.start, minutes: b.minutes, name: subj(b.subjectId)?.short || subjName(b.subjectId), full: subjName(b.subjectId), kind: KIND[b.kind] || '' })),
+      blocks: S.plan.blocks.map((b) => { const d = addDays(today, b.dow - dow(today)); const tk = resolveTask(b, d);
+        return { id: b.id, dow: b.dow, start: b.start, minutes: b.minutes, name: subj(tk.sid)?.short || subjName(tk.sid || b.subjectId), full: tk.title, kind: tk.sub || KIND[b.kind] || '', url: tk.url || '' }; }),
       guard: { enabled: !!g.enabled, mode: g.mode || 'blocks', apps: g.apps || [], strict: !!g.strict, graceMin: Number(g.graceMin) || 10, labels,
         media: { enabled: !!(g.media && g.media.enabled), channels: (g.media && g.media.channels) || [], keywords: lessonKeywords() } },
       quotes: window.QUOTES, coins: S.coins || 0, mascotName: S.mascotName || 'Rüzgar'
@@ -231,11 +232,13 @@
   }
   async function addToPhoneCalendar() {
     const H = plugin('Hedef'); if (!H) return;
-    const monday = addDays(new Date(), -dow(new Date())); const ex = parseD(S.profile.agsDate);
+    const monday = addDays(new Date(), -dow(new Date()));
+    const ex = isFixed() ? parseD([S.profile.agsDate, fixedPhase().to].sort()[0]) : parseD(S.profile.agsDate);
     const until = `${ex.getFullYear()}${pad(ex.getMonth() + 1)}${pad(ex.getDate())}T235959Z`;
     const events = S.plan.blocks.map((b) => {
       const d = addDays(monday, b.dow); const m = toMin(b.start); d.setHours(Math.floor(m / 60), m % 60, 0, 0);
-      return { title: `📚 ${subjName(b.subjectId)} — ${KIND[b.kind] || ''}`, start: d.getTime(), durationMin: b.minutes, rrule: `FREQ=WEEKLY;UNTIL=${until}`, reminderMin: 10 };
+      const title = b.rot ? b.rot.map((r) => subj(r)?.short || r).join(' / ') : (b.subjectId === 'tib' ? 'DKAB ÖABT (Fuzem)' : subjName(b.subjectId));
+      return { title: `📚 ${title} — ${KIND[b.kind] || ''}`, start: d.getTime(), durationMin: b.minutes, rrule: `FREQ=WEEKLY;UNTIL=${until}`, reminderMin: 10, description: 'Hedef AGS uygulamasında bu bloğun linkleri ve sıradaki Fuzem videosu var.' };
     });
     for (const k of keyDates().filter((x) => x.left >= 0)) {
       const [y, mo, da] = k.d.split('-').map(Number);
@@ -335,6 +338,19 @@
       for (const sb of m.subjects || []) if (SUBJECTS_OFF_V1.includes(sb.id)) sb.off = true;
       m.needPlanRegen = true;
     }
+    if (!m.migrations.programV1) {
+      m.migrations.programV1 = 1;
+      m.planMode = 'fixed';
+      m.profile.tezDays = [0, 2, 3]; m.profile.ylDays = m.profile.ylDays || []; m.profile.ylStart = '14:00'; m.profile.ylMinutes = 40;
+      m.profile.weak = ['egitim', 'tarih', 'cografya'];
+      for (const sb of m.subjects || []) {
+        if (sb.id === 'sayisal') sb.off = false;
+        if (sb.id === 'tib') { sb.off = false; sb.name = 'DKAB ÖABT (Fuzem)'; sb.short = 'ÖABT'; }
+      }
+      if (!m.fuzem) m.fuzem = defaultFuzem();
+      m.links = m.links || {};
+      m.needPlanRegen = true;
+    }
     if (!m.firstDay) m.firstDay = (s.sessions || []).reduce((a, x) => (!a || x.date < a ? x.date : a), null) || null;
     if (m.guard && m.guard.media && Array.isArray(m.guard.media.keywords) && typeof OLD_DEFAULT_KEYWORDS_V1 !== 'undefined' && sameList(m.guard.media.keywords, OLD_DEFAULT_KEYWORDS_V1)) m.guard.media.keywords = null;
     if (m.profile.agsDate === OLD_DEFAULT_DATE) { m.profile.agsDate = '2027-05-08'; m.profile.oabtDate = '2027-05-09'; migrated = true; }
@@ -398,8 +414,8 @@
   const subj = (id) => S.subjects.find((s) => s.id === id);
   const examSubjects = () => S.subjects.filter((s) => s.group !== 'yl' && !s.off);
   const activeSubjects = () => S.subjects.filter((s) => !s.off);
-  const subjName = (id) => (id === 'deneme' ? 'Deneme Sınavı' : (subj(id)?.name || 'Genel'));
-  const subjColor = (id) => (id === 'deneme' ? '#0f5c4d' : (subj(id)?.color || '#64748b'));
+  const subjName = (id) => (id === 'deneme' ? 'Deneme Sınavı' : id === 'tekrar' ? 'Tekrar ve hata defteri' : (subj(id)?.name || 'Genel'));
+  const subjColor = (id) => (id === 'deneme' ? '#0f5c4d' : id === 'tekrar' ? '#b7862b' : (subj(id)?.color || '#64748b'));
 
   // -------------------------------------------------------------- analytics
   // gün → toplam dakika; kayıt listesi değişince yeniden hesaplanır (seri ve grafikler bunu sık çağırır)
@@ -498,6 +514,7 @@
   }
   function daysLeft() { return daysBetween(new Date(), parseD(S.profile.agsDate)); }
   function phase() {
+    if (isFixed()) return fixedPhase();
     const d = daysLeft();
     if (d > 150) return { id: 1, name: 'Temel kurulum', desc: 'Konu anlatımı ağırlıklı; her konudan sonra kısa soru çözümü.' };
     if (d > 60) return { id: 2, name: 'Pekiştirme', desc: 'Konu + soru dengesi; haftada bir deneme.' };
@@ -505,8 +522,139 @@
     return { id: 0, name: 'Sınav geçti', desc: 'Ayarlar’dan yeni sınav tarihini gir.' };
   }
 
+  // ------------------------------------------- sabit program (Claude programı + Fuzem)
+  const PHASES = [
+    { id: 1, from: '2000-01-01', to: '2027-02-21', name: 'Konu', desc: 'Konu dönemi (14 Ara–21 Şub): konu anlatımı + kısa soru; ÖABT’de Fuzem videoları.' },
+    { id: 2, from: '2027-02-22', to: '2027-03-28', name: 'Soru ve eksik kapatma', desc: '22 Şub–28 Mar: soru ağırlıklı, eksikler kapatılır; cumartesi AGS, pazar ÖABT denemesi.' },
+    { id: 3, from: '2027-03-29', to: '2027-04-25', name: 'Deneme', desc: '29 Mar–25 Nis: hafta sonu deneme + analiz, hafta içi soru ve hata defteri.' },
+    { id: 4, from: '2027-04-26', to: '2027-05-07', name: 'Son düzlük', desc: '26 Nis–7 May: tekrar, hata defteri, hafif deneme; yeni konu yok.' }
+  ];
+  const isFixed = () => S.planMode === 'fixed';
+  function fixedPhase(d = new Date()) {
+    const k = dkey(d);
+    if (k > PHASES[3].to) return { id: 0, from: k, to: k, name: 'Sınav geçti', desc: 'Sınav tarihleri geçti.' };
+    return PHASES.find((x) => k >= x.from && k <= x.to) || PHASES[0];
+  }
+  // 14 Aralık 2026 haftasından itibaren hafta sırası (dönüşümlü dersler için)
+  const weekIndex = (d) => Math.floor((parseD(dkey(addDays(d, -dow(d)))) - new Date(2026, 11, 14)) / (7 * 864e5));
+  const effSubject = (b, d = new Date()) => (b.rot && b.rot.length ? b.rot[((weekIndex(d) % b.rot.length) + b.rot.length) % b.rot.length] : b.subjectId);
+
+  function defaultFuzem() {
+    const v = (id, title, due, status = 'todo') => ({ id, title, due: due || '', status, steps: {}, link: '' });
+    const videos = [v('fz-h04', 'Hadis Ders 04 (kalan yarısı)', '2026-12-20')];
+    for (let i = 5; i <= 12; i++) videos.push(v('fz-h' + String(i).padStart(2, '0'), `Hadis Ders ${String(i).padStart(2, '0')}`, '2026-12-20'));
+    videos.push(v('fz-reh', 'Rehberlik videosu'));
+    for (let i = 1; i <= 11; i++) videos.push(v('fz-t' + String(i).padStart(2, '0'), `Tecvid ${String(i).padStart(2, '0')}`, '', 'skip'));
+    const odevler = [];
+    for (let i = 1; i <= 5; i++) odevler.push(v('od-s' + i, `Siyer ${String(i).padStart(2, '0')}`));
+    for (let i = 1; i <= 4; i++) odevler.push(v('od-k' + i, `Kur’an tarihi ${String(i).padStart(2, '0')}`));
+    for (let i = 1; i <= 3; i++) odevler.push(v('od-h' + i, `Hadis ${String(i).padStart(2, '0')}`));
+    return { home: '', total: 56, doneBefore: 35, videos, odevler, weekly: {}, weeklyFrom: '2026-12-28' };
+  }
+
+  /** Haftalık sabit şablon: hafta içi 6 saat, cumartesi 5, pazar 4 saat; tez/YL saatleri korunur. */
+  function generateFixedPlan() {
+    const ph = fixedPhase(); const P = S.profile; const tez = P.tezDays || []; const yl = P.ylDays || [];
+    const T = toMin; const blocks = [];
+    const add = (d, start, minutes, subjectId, kind, extra = {}) => blocks.push({ id: uid(), dow: d, start: typeof start === 'number' ? toHHMM(start) : start, minutes, subjectId, kind, ...extra });
+    const tcm = ['tarih', 'cografya', 'tarih', 'cografya', 'mevzuat'];
+    const ss = ['sozel', 'sayisal', 'sozel', 'sayisal', 'sozel']; // günaşırı
+    const ebKind = ph.id === 1 ? 'konu' : ph.id === 2 ? 'eksik' : ph.id === 4 ? 'tekrar' : 'soru';
+    const tcmKind = ph.id === 1 ? 'konu' : ph.id === 4 ? 'tekrar' : 'soru';
+    for (let i = 0; i < 5; i++) {
+      const fri = i === 4; // cuma yeni konu yok, Blok 2'de Fuzem ödevi
+      add(i, '09:00', 105, 'egitim', fri ? 'tekrar' : ebKind);
+      add(i, '11:00', 105, 'tib', fri ? 'odev' : 'fuzem');
+      const appts = [];
+      if (tez.includes(i)) appts.push({ s: T(P.tezStart || '13:00'), e: T(P.tezStart || '13:00') + (Number(P.tezMinutes) || 50), sid: 'tez', kind: 'yazım' });
+      if (yl.includes(i)) appts.push({ s: T(P.ylStart || '14:00'), e: T(P.ylStart || '14:00') + (Number(P.ylMinutes) || 40), sid: 'yldersler', kind: 'okuma' });
+      for (const a of appts) add(i, a.s, a.e - a.s, a.sid, a.kind);
+      const items = [{ lunch: true, m: appts.length ? 45 : 60 }, { m: 90, sid: tcm[i], kind: fri ? 'tekrar' : tcmKind, gap: 15 },
+        { m: 45, sid: ss[i], kind: fri ? 'tekrar' : 'soru' }, { m: 15, sid: 'tekrar', kind: 'hata' }];
+      let cur = T('12:45');
+      for (const it of items) {
+        let moved = true; // sabit randevuyla (tez/YL) çakışıyorsa onun bitişine kaydır
+        while (moved) { moved = false; for (const a of appts) if (cur < a.e && cur + it.m > a.s) { cur = a.e; moved = true; } }
+        if (!it.lunch) add(i, cur, it.m, it.sid, it.kind);
+        cur += it.m + (it.gap || 0);
+      }
+    }
+    if (ph.id === 1) {
+      add(5, '09:00', 105, 'egitim', 'konu');
+      add(5, '11:00', 90, 'tarih', 'konu', { rot: ['tarih', 'cografya'] });
+      add(5, '13:15', 105, 'tekrar', 'haftalik');
+      add(6, '10:00', 105, 'tib', 'fuzem-hafta');
+      add(6, '12:45', 135, 'tib', 'soru');
+    } else {
+      add(5, '09:00', 110, 'deneme', 'deneme');
+      add(5, '11:00', 90, 'deneme', 'analiz');
+      add(5, '13:15', 105, 'egitim', 'eksik', { rot: ['egitim', 'tarih', 'cografya'] });
+      add(6, '10:00', 75, 'deneme', 'deneme-oabt');
+      add(6, '11:30', 60, 'deneme', 'analiz');
+      add(6, '13:15', 105, 'tib', 'fuzem-hafta');
+    }
+    for (let i = 0; i < 7; i++) P.hours[i] = Math.round(blocks.filter((b) => b.dow === i).reduce((a, b) => a + b.minutes, 0) / 15) / 4;
+    S.plan = { blocks, generatedAt: new Date().toISOString(), mode: 'fixed', phaseId: ph.id };
+    save();
+  }
+
+  const ytSearch = (q) => 'https://www.youtube.com/results?search_query=' + encodeURIComponent(q.replace(/\s+/g, ' ').trim());
+  function soruLink(sid, topic) {
+    const L = (S.links || {})[sid];
+    if (L) return { url: L, label: 'Soru kaynağın' };
+    return { url: ytSearch(`${sid === 'tib' ? 'ÖABT DKAB' : 'AGS'} ${topic || subjName(sid)} soru çözümü`), label: 'Soru çözümü (YouTube)' };
+  }
+  function nextTopic(sid) { const x = subj(sid); return x ? (x.topics.find((t) => t.status === 1) || x.topics.find((t) => t.status === 0) || null) : null; }
+  const nextFuzemVideo = () => ((S.fuzem && S.fuzem.videos) || []).find((v) => v.status === 'todo') || null;
+  const nextOdev = () => ((S.fuzem && S.fuzem.odevler) || []).find((o) => o.status === 'todo') || null;
+  const weekKeyOf = (d) => dkey(addDays(d, -dow(d)));
+  const weeklyFuzemDue = (d) => !!S.fuzem && dkey(d) >= S.fuzem.weeklyFrom && !S.fuzem.weekly[weekKeyOf(d)];
+
+  /** Bir bloğun "şimdi tam olarak ne yapmalıyım" karşılığı: başlık, açıklama ve doğrudan link. */
+  function resolveTask(b, d = new Date()) {
+    const sid = effSubject(b, d); const home = (S.fuzem && S.fuzem.home) || '';
+    const short = subj(sid)?.short || subjName(sid); const nm = subj(sid)?.name || subjName(sid);
+    const fzVideo = (v) => ({ sid, title: `Fuzem: ${v.title}`, sub: `1 kayıt · 1,5x izle · not al · 15 soru${v.due ? ` · son gün ${fmtDate(parseD(v.due))}` : ''}`, url: v.link || home, linkLabel: v.link ? 'Videoyu aç' : 'Fuzem’i aç', fzVideo: v.id });
+    const fzWeek = () => ({ sid, title: 'Bu haftanın Fuzem dersi', sub: 'Hafta sonu yayınlanan dersi bu hafta izle · not + 15 soru', url: home, linkLabel: 'Fuzem’i aç', fzWeek: weekKeyOf(d) });
+    const fzOdev = (o) => ({ sid, title: `Fuzem ödevi: ${o.title}`, sub: 'Yazılı ödevi hazırla ve Fuzem’e yükle', url: o.link || home, linkLabel: o.link ? 'Ödevi aç' : 'Fuzem’i aç', fzOdev: o.id });
+    const oabtSoru = () => { const q = soruLink('tib'); return { sid, title: 'ÖABT soru + tekrar', sub: '15–20 soru + notlarını tekrar et', url: q.url, linkLabel: q.label }; };
+    switch (b.kind) {
+      case 'fuzem': { const v = nextFuzemVideo(); if (v) return fzVideo(v); if (weeklyFuzemDue(d)) return fzWeek(); return oabtSoru(); }
+      case 'odev': { const o = nextOdev(); if (o) return fzOdev(o); const v = nextFuzemVideo(); if (v) return fzVideo(v); return weeklyFuzemDue(d) ? fzWeek() : oabtSoru(); }
+      case 'fuzem-hafta': { if (weeklyFuzemDue(d)) return fzWeek(); const o = nextOdev(); if (o) return fzOdev(o); const v = nextFuzemVideo(); return v ? fzVideo(v) : oabtSoru(); }
+      case 'deneme': return { sid: 'deneme', title: 'AGS denemesi', sub: '80 soru · 110 dk · bitince sonuçlarını gir', internal: '#exams', linkLabel: 'Sonuçları gir' };
+      case 'deneme-oabt': return { sid: 'deneme', title: 'ÖABT denemesi', sub: '50 soru · 75 dk · bitince sonuçlarını gir', internal: '#exams', linkLabel: 'Sonuçları gir' };
+      case 'analiz': return { sid: 'deneme', title: 'Deneme analizi + hata defteri', sub: 'Her yanlış: soru tipi + neden + doğru bilgi', internal: '#exams', linkLabel: 'Denemeler' };
+      case 'hata': return { sid: 'tekrar', title: 'Tekrar ve hata defteri', sub: 'Bugünün yanlışlarını deftere yaz, kısa tekrar' };
+      case 'haftalik': return { sid: 'tekrar', title: 'Haftalık tekrar + soru', sub: 'Haftanın konularını tekrar et, karışık soru çöz', internal: '#topics', linkLabel: 'Konular' };
+      case 'yazım': return { sid, title: 'Tez çalışması', sub: 'Tez yazımı / okuma' };
+      case 'okuma': return { sid, title: 'Yüksek lisans dersi', sub: 'Ders / okuma / ödev' };
+      default: {
+        if (sid === 'tib') return oabtSoru();
+        const t = nextTopic(sid); const tn = t ? t.name : '';
+        const q = soruLink(sid, tn);
+        if (b.kind === 'konu') return { sid, title: `${short}: ${tn || 'tekrar'}`, sub: 'Konu çalışması + 10–15 soru', url: ytSearch(`AGS ${nm} ${tn} konu anlatımı`), linkLabel: 'Konu anlatımı', url2: q.url, link2Label: q.label };
+        if (b.kind === 'tekrar') return { sid, title: `${short}: tekrar`, sub: d && dow(d) === 4 ? 'Cuma: yeni konu yok, haftanın tekrarı' : 'Konuları tekrar et, kısa soru', url: q.url, linkLabel: q.label };
+        return { sid, title: `${short}: ${b.kind === 'eksik' ? 'eksik konu + soru' : 'soru'}${tn ? ' — ' + tn : ''}`, sub: b.kind === 'eksik' ? 'Yanlış yaptığın konuyu kapat, sonra soru çöz' : 'Soru çöz, yanlışları hata defterine yaz', url: q.url, linkLabel: q.label };
+      }
+    }
+  }
+  /** Blok satırındaki bağlantılar ve Fuzem işaretleri. */
+  function taskLinks(task) {
+    const a = [];
+    if (task.url) a.push(`<a class="lnk" href="${esc(task.url)}" target="_blank" rel="noopener">🔗 ${esc(task.linkLabel || 'Aç')}</a>`);
+    else if (task.fzVideo || task.fzOdev || task.fzWeek) a.push('<a class="lnk warn" href="#fuzem">🔗 Fuzem linkini ekle</a>');
+    if (task.url2) a.push(`<a class="lnk" href="${esc(task.url2)}" target="_blank" rel="noopener">📝 ${esc(task.link2Label || 'Soru')}</a>`);
+    if (task.internal) a.push(`<a class="lnk" href="${task.internal}">➜ ${esc(task.linkLabel || 'Aç')}</a>`);
+    if (task.fzVideo) a.push(`<button class="lnk" data-act="fzVideoDone" data-id="${task.fzVideo}">✓ İzledim</button>`);
+    if (task.fzOdev) a.push(`<button class="lnk" data-act="fzOdevDone" data-id="${task.fzOdev}">✓ Ödevi yükledim</button>`);
+    if (task.fzWeek) a.push(`<button class="lnk" data-act="fzWeekDone" data-id="${task.fzWeek}">✓ Bu haftanın dersini izledim</button>`);
+    return a.length ? `<div class="block-links">${a.join('')}</div>` : '';
+  }
+
   // ------------------------------------------------------------ plan engine
   function generatePlan() {
+    if (isFixed()) return generateFixedPlan();
     const P = S.profile; const blockLen = Number(P.block) || 50; const brk = Number(P.brk) || 10;
     const stats = subjectStats(60); const ph = phase();
     const exS = examSubjects().filter((s) => s.weight > 0);
@@ -735,7 +883,9 @@
     return `<section class="card summary-cta"><div><b>⭐ ${k === dkey() ? 'Bugünün' : 'Dünün'} özeti hazır</b><p class="muted small">Kaç yıldız aldın? Değerlendirme bonusu havuçlarını topla.</p></div><button class="btn" data-act="daySummary" data-k="${k}">Özeti gör</button></section>`;
   }
 
-  const KIND = { konu: 'Konu çalışması', soru: 'Soru çözümü', tekrar: 'Tekrar', deneme: 'Deneme (80 soru / 110 dk)', yazım: 'Tez yazımı / okuma', okuma: 'Ders okuması / ödev' };
+  const KIND = { konu: 'Konu çalışması', soru: 'Soru çözümü', tekrar: 'Tekrar', deneme: 'AGS denemesi (80 soru / 110 dk)', yazım: 'Tez yazımı / okuma', okuma: 'Ders okuması / ödev',
+    fuzem: 'Fuzem videosu', odev: 'Fuzem yazılı ödevi', 'fuzem-hafta': 'Fuzem (ödev / haftanın dersi)', hata: 'Tekrar ve hata defteri', haftalik: 'Haftalık tekrar + soru',
+    eksik: 'Soru + eksik konu kapatma', analiz: 'Deneme analizi + hata defteri', 'deneme-oabt': 'ÖABT denemesi (50 soru / 75 dk)' };
   function blocksFor(d) { return S.plan.blocks.filter((b) => b.dow === dow(d)).sort((a, b) => toMin(a.start) - toMin(b.start)); }
   const isDone = (d, b) => !!S.done[`${dkey(d)}|${b.id}`];
 
@@ -767,6 +917,15 @@
       msgs.push({ t: 'warn', h: 'Bugünün hedefi geride', p: `Şu ana kadar ${fmtMin(tMin)}. Yatmadan önce en az bir blok (${S.profile.block} dk) daha yapabilirsin.` });
     }
 
+    if (isFixed() && S.fuzem) {
+      const hl = S.fuzem.videos.filter((v) => v.status === 'todo' && v.due);
+      if (hl.length) { const n = daysBetween(today, parseD(hl[0].due)); if (n >= 0 && n <= 14) msgs.push({ t: n <= 3 ? 'warn' : 'focus', h: `Fuzem: ${hl.length} Hadis videosu, ${fmtDate(parseD(hl[0].due))}’e ${n} gün`, p: `Günde en az ${Math.ceil(hl.length / Math.max(1, n))} video. ÖABT bloğunda sıradaki videonun linki hazır.` }); }
+      if (dkey(today) >= S.fuzem.weeklyFrom && weeklyFuzemDue(today) && dow(today) >= 3) msgs.push({ t: 'warn', h: 'Bu haftanın Fuzem dersi henüz izlenmedi', p: 'Hafta bitmeden izle; ÖABT bloğunda linki var.' });
+    }
+    if (S.profile.weak && S.profile.weak.length) {
+      const wm = S.plan.blocks.filter((b) => S.profile.weak.includes(b.subjectId) || (b.rot || []).some((r) => S.profile.weak.includes(r))).reduce((a, b) => a + b.minutes, 0);
+      msgs.push({ t: 'focus', h: `Zayıf dersler: ${S.profile.weak.map((id) => subj(id)?.short || id).join(', ')}`, p: `Bu hafta programda bunlara ${fmtMin(wm)} ayrıldı. Her blokta yanlışlarını hata defterine yaz.` });
+    }
     const rv = dueReviews();
     if (rv.length) msgs.push({ t: 'focus', h: `Bugün ${rv.length} konu tekrar bekliyor`, p: rv.slice(0, 3).map((x) => x.t.name).join(', ') + (rv.length > 3 ? '…' : '') + ' — 15-20 dakikalık hızlı tekrar + 10 soru yeterli. Unutmadan önce tekrar etmek kalıcılığı katlar.' });
     if (dow(today) === 6 && S.lastWeekly !== dkey(today)) msgs.push({ t: 'tip', h: 'Pazar: haftalık değerlendirme', p: '5 dakikanı ayır: “Analiz” sekmesindeki haftalık değerlendirmeyi doldur, gelecek haftanın programını birlikte güncelleyelim.' });
@@ -841,6 +1000,7 @@
     { id: 'exams', title: 'Denemeler', icon: '✎' },
     { id: 'yl', title: 'Yüksek Lisans', icon: '🎓' },
     { id: 'ahir', title: 'Ahır', icon: '🐴' },
+    { id: 'fuzem', title: 'Fuzem', icon: '🎬' },
     { id: 'stats', title: 'Analiz', icon: '📈' },
     { id: 'guide', title: 'Rehber', icon: '🧭' },
     { id: 'ayarlar', title: 'Ayarlar', icon: '⚙' }
@@ -851,7 +1011,7 @@
 
   function renderNav() {
     $('#nav').innerHTML = VIEWS.map((v) => `<a href="#${v.id}" class="${v.id === current ? 'active' : ''}"><span class="ico">${v.icon}</span>${v.title}</a>`).join('');
-    const more = ['topics', 'exams', 'yl', 'stats', 'guide', 'ayarlar', 'more'].includes(current);
+    const more = ['fuzem', 'topics', 'exams', 'yl', 'stats', 'guide', 'ayarlar', 'more'].includes(current);
     $('#tabbar').innerHTML = TAB_IDS.map((id) => {
       if (id === 'more') return `<a href="#more" class="${more ? 'active' : ''}"><span class="ico">⋯</span>Diğer</a>`;
       const v = VIEWS.find((x) => x.id === id);
@@ -869,7 +1029,7 @@
     renderNav();
     const v = VIEWS.find((x) => x.id === current);
     $('#page-title').textContent = current === 'more' ? 'Diğer' : v.title;
-    const fn = { today: vToday, plan: vPlan, study: vStudy, topics: vTopics, exams: vExams, yl: vYL, stats: vStats, ahir: vShop, guide: vGuide, ayarlar: vSettings, more: vMore }[current];
+    const fn = { today: vToday, plan: vPlan, study: vStudy, topics: vTopics, exams: vExams, yl: vYL, stats: vStats, ahir: vShop, fuzem: vFuzem, guide: vGuide, ayarlar: vSettings, more: vMore }[current];
     $('#view').innerHTML = fn();
     renderTimerChip();
     if (current === 'study') tickTimer();
@@ -878,15 +1038,16 @@
   }
 
   function vMore() {
-    return `<div class="grid-more">${['stats', 'topics', 'exams', 'yl', 'guide', 'ayarlar'].map((id) => { const v = VIEWS.find((x) => x.id === id); return `<a class="card more-card" href="#${id}"><span class="big-ico">${v.icon}</span>${v.title}</a>`; }).join('')}</div>`;
+    return `<div class="grid-more">${['fuzem', 'stats', 'topics', 'exams', 'yl', 'guide', 'ayarlar'].map((id) => { const v = VIEWS.find((x) => x.id === id); return `<a class="card more-card" href="#${id}"><span class="big-ico">${v.icon}</span>${v.title}</a>`; }).join('')}</div>`;
   }
 
   function blockRow(b, d, { actions = true } = {}) {
     const done = isDone(d, b);
     const end = toHHMM(toMin(b.start) + b.minutes);
-    return `<li class="block ${done ? 'is-done' : ''}" style="--c:${subjColor(b.subjectId)}">
+    const task = resolveTask(b, d);
+    return `<li class="block ${done ? 'is-done' : ''}" style="--c:${subjColor(task.sid || b.subjectId)}">
       <div class="block-time">${b.start}<small>${end}</small></div>
-      <div class="block-body"><b>${esc(subjName(b.subjectId))}</b><small>${KIND[b.kind] || ''} · ${b.minutes} dk</small></div>
+      <div class="block-body"><b>${esc(task.title)}</b><small>${esc(task.sub || KIND[b.kind] || '')} · ${b.minutes} dk</small>${done ? '' : taskLinks(task)}</div>
       ${actions ? `<div class="block-act">
         ${done ? '<span class="ok">✓</span>' : `<button class="btn sm" data-act="startBlock" data-id="${b.id}" title="Sayacı başlat">▶</button>`}
         <button class="btn sm ghost" data-act="toggleDone" data-id="${b.id}" data-date="${dkey(d)}" title="${done ? 'Geri al' : 'Yapıldı işaretle'}">${done ? '↺' : '✓'}</button>
@@ -983,16 +1144,16 @@
           <button class="btn ghost" data-act="ics">📅 Takvime aktar</button>
         </div>
       </div>
-      <p class="muted small">Program; ders ağırlıklarına, konu ilerlemene ve deneme sonuçlarına göre otomatik dağıtılır. Zayıf olduğun derse daha çok blok düşer. Bir bloğa dokunarak değiştirebilirsin.</p>
+      <p class="muted small">${isFixed() ? 'Sabit program: hafta içi 6 saat, cumartesi 5, pazar 4 saat. Tez ve yüksek lisans saatlerin korunur; dönem değişince (22 Şub, 29 Mar, 26 Nis) program kendiliğinden güncellenir. Ayarlar → Program’dan değiştirebilirsin.' : 'Program; ders ağırlıklarına, konu ilerlemene ve deneme sonuçlarına göre otomatik dağıtılır. Zayıf olduğun derse daha çok blok düşer.'} Bir bloğa dokunarak değiştirebilirsin.</p>
       <div class="day-tabs">${DAYS_S.map((d, i) => `<button class="${i === planDay ? 'active' : ''} ${i === dow() ? 'is-today' : ''}" data-act="planDay" data-i="${i}">${d}<small>${fmtMin(byDay[i].reduce((a, b) => a + b.minutes, 0))}</small></button>`).join('')}</div>
       <div class="week">
         ${byDay.map((bl, i) => {
           const d = addDays(monday, i);
           return `<div class="day ${i === planDay ? 'show' : ''} ${i === dow() ? 'is-today' : ''}">
             <h4>${DAYS[i]} <small>${fmtDate(d)} · ${P.hours[i]} sa</small></h4>
-            ${bl.length ? `<ul class="blocks compact">${bl.map((b) => `<li class="block ${isDone(d, b) ? 'is-done' : ''}" style="--c:${subjColor(b.subjectId)}" data-act="editBlock" data-id="${b.id}" tabindex="0">
+            ${bl.length ? `<ul class="blocks compact">${bl.map((b) => { const tk = resolveTask(b, d); return `<li class="block ${isDone(d, b) ? 'is-done' : ''}" style="--c:${subjColor(tk.sid || b.subjectId)}" data-act="editBlock" data-id="${b.id}" tabindex="0">
                 <div class="block-time">${b.start}</div>
-                <div class="block-body"><b>${esc(subj(b.subjectId)?.short || subjName(b.subjectId))}</b><small>${KIND[b.kind] || ''} · ${b.minutes} dk</small></div></li>`).join('')}</ul>` : '<p class="muted small">Boş gün</p>'}
+                <div class="block-body"><b>${esc(tk.title)}</b><small>${KIND[b.kind] || ''} · ${b.minutes} dk</small></div></li>`; }).join('')}</ul>` : '<p class="muted small">Boş gün</p>'}
           </div>`;
         }).join('')}
       </div>
@@ -1463,11 +1624,11 @@
     const card = (h, items) => `<section class="card guide"><h3>${h}</h3><ul>${items.map((i) => `<li>${i}</li>`).join('')}</ul></section>`;
     return `
     <section class="card hero-guide"><p class="eyebrow">Şu an: ${ph.name} dönemi${dl >= 0 ? ` · ${dl} gün` : ''}</p><h2>Yol haritan</h2>
-      <ol class="phases">
+      ${isFixed() ? `<ol class="phases four">${PHASES.map((x) => `<li class="${ph.id === x.id ? 'on' : ''}"><b>${x.id}. ${esc(x.name)}</b><span>${esc(x.desc)}</span></li>`).join('')}</ol>` : `<ol class="phases">
         <li class="${ph.id === 1 ? 'on' : ''}"><b>1. Temel kurulum</b><span>Sınava 150+ gün: tüm konuları bir kez bitir. Her konudan sonra 15-20 soru. Ayda 1 deneme ile seviyeni gör.</span></li>
         <li class="${ph.id === 2 ? 'on' : ''}"><b>2. Pekiştirme</b><span>150-60 gün: konu + soru dengesi, haftada 1 deneme, yanlış defteri ve aralıklı tekrar.</span></li>
         <li class="${ph.id === 3 ? 'on' : ''}"><b>3. Son düzlük</b><span>Son 60 gün: haftada 2 deneme, çıkmış sorular, sadece eksik konular. Son hafta yeni konu yok, sadece tekrar ve uyku düzeni.</span></li>
-      </ol></section>
+      </ol>`}</section>
     <div class="two-col">
       ${card('Etkili çalışma yöntemleri', [
         '<b>Aktif hatırlama:</b> Okuduktan sonra kitabı kapat, aklında kalanları boş kâğıda yaz. Tekrar okumaktan 2-3 kat etkili.',
@@ -1565,6 +1726,24 @@
         <div class="btn-row" style="margin-top:8px"><button type="button" class="btn sm" data-act="alAppInfo">Uygulama bilgisini aç</button><button type="button" class="btn sm" data-act="alTest">🔔 1 dk test alarmı</button></div></div>
     </section>` : ''}
 
+    <form class="card" data-form="program">
+      <div class="card-h"><h3>Program</h3><span class="chip">${esc(phase().name)} dönemi</span></div>
+      <label>Program türü<select name="mode">
+        <option value="fixed" ${isFixed() ? 'selected' : ''}>Sabit program (hafta içi 6 sa, cumartesi 5, pazar 4 sa + Fuzem)</option>
+        <option value="auto" ${isFixed() ? '' : 'selected'}>Otomatik (uygulama ağırlıklara göre dağıtır)</option></select></label>
+      <h4>Tez günleri <small class="muted">(13:00–13:50)</small></h4>
+      <div class="apps">${DAYS.slice(0, 5).map((d, i) => `<label class="switch"><input type="checkbox" name="tez${i}" ${(S.profile.tezDays || []).includes(i) ? 'checked' : ''}> ${d}</label>`).join('')}</div>
+      <h4>Yüksek lisans ders günleri</h4>
+      <div class="apps">${DAYS.slice(0, 5).map((d, i) => `<label class="switch"><input type="checkbox" name="yl${i}" ${(S.profile.ylDays || []).includes(i) ? 'checked' : ''}> ${d}</label>`).join('')}</div>
+      <div class="field-row"><label>YL ders başlangıcı<input type="time" name="ylStart" value="${esc(S.profile.ylStart || '14:00')}"></label>
+      <label>Süre (dk)<input type="number" name="ylMinutes" min="10" max="240" value="${Number(S.profile.ylMinutes) || 40}"></label></div>
+      <h4>Zayıf derslerim</h4>
+      <div class="apps">${examSubjects().map((x) => `<label class="switch"><input type="checkbox" name="weak:${x.id}" ${(S.profile.weak || []).includes(x.id) ? 'checked' : ''}> ${esc(x.short)}</label>`).join('')}</div>
+      <h4>Soru kaynaklarım <small class="muted">(boş bırakırsan YouTube’da o konunun soru çözümü aranır)</small></h4>
+      ${examSubjects().map((x) => `<label>${esc(x.name)}<input type="url" name="link:${x.id}" value="${esc((S.links || {})[x.id] || '')}" placeholder="https://… (soru bankası / test sitesi)"></label>`).join('')}
+      <div class="btn-row end"><button class="btn">Kaydet ve programı güncelle</button></div>
+    </form>
+
     <form class="card" data-form="subjects">
       <div class="card-h"><h3>Çalıştığım dersler</h3></div>
       <p class="muted small">İşareti kaldırdığın derslere program blok ayırmaz; Konular, Analiz ve ders seçimlerinde görünmez. Geçmiş çalışma kayıtların silinmez.</p>
@@ -1653,6 +1832,48 @@
       <div class="btn-row end"><button class="btn">Kaydet</button></div>
     </form>`;
   }
+
+  // -------------------------------------------------------------- Fuzem 🎬
+  function vFuzem() {
+    const F = S.fuzem; if (!F) return '<section class="card"><p class="muted">Fuzem takibi sabit programla birlikte açılır (Ayarlar → Program).</p></section>';
+    const watchable = F.total - F.videos.filter((v) => v.status === 'skip').length;
+    const watched = F.doneBefore + F.videos.filter((v) => v.status === 'done').length;
+    const todo = F.videos.filter((v) => v.status === 'todo'); const skip = F.videos.filter((v) => v.status === 'skip');
+    const hadisLeft = todo.filter((v) => v.due); const hDue = hadisLeft.length ? daysBetween(new Date(), parseD(hadisLeft[0].due)) : null;
+    const today = new Date(); const wk = weekKeyOf(today);
+    const weeks = []; for (let d = parseD(F.weeklyFrom); dkey(d) <= S.profile.agsDate && weeks.length < 24; d = addDays(d, 7)) weeks.push(dkey(addDays(d, -dow(d))));
+    const row = (o, type) => `<li class="${o.status === 'done' ? 'is-done' : ''}">
+        <button class="check" data-act="${type === 'odev' ? 'fzOdevDone' : 'fzVideoDone'}" data-id="${o.id}" aria-label="Tamamlandı">${o.status === 'done' ? '✓' : ''}</button>
+        <div class="task-b"><span>${esc(o.title)}</span><small class="muted">${o.due && o.status !== 'done' ? `son gün ${fmtDate(parseD(o.due))} · ` : ''}${o.link ? 'link eklendi' : 'link yok'}</small></div>
+        ${o.link ? `<a class="lnk" href="${esc(o.link)}" target="_blank" rel="noopener">🔗 Aç</a>` : ''}
+        <button class="icon-btn" data-act="fzLink" data-type="${type}" data-id="${o.id}" title="Linki düzenle">✎</button></li>`;
+    return `
+    <section class="card">
+      <div class="card-h"><h3>Fuzem — ÖABT videoları</h3><b>${watched} / ${watchable}</b></div>
+      ${progressBar(watched / watchable, 'var(--accent)')}
+      <p class="muted small">${F.total} videonun ${skip.length}’i (Tecvid) izlenmeyecek. ${hadisLeft.length ? `Hadis: ${hadisLeft.length} video, 20 Aralık’a ${hDue} gün${hDue > 0 ? ` → günde ~${Math.ceil(hadisLeft.length / Math.max(1, hDue))} video` : ''}.` : 'Hadis videoları tamam ✓'}</p>
+      <form data-form="fuzemHome" class="name-row"><input name="home" value="${esc(F.home)}" placeholder="Fuzem ana sayfa linki (https://…)" aria-label="Fuzem ana sayfa linki"><button class="btn sm">Kaydet</button></form>
+    </section>
+    <div class="two-col">
+      <section class="card"><div class="card-h"><h3>Kalan videolar</h3><span class="chip">${todo.length}</span></div>
+        <ul class="tasks">${F.videos.filter((v) => v.status !== 'skip').map((v) => row(v, 'video')).join('')}</ul>
+        <details><summary class="muted">İzlenmeyecek (${skip.length})</summary><p class="muted small">${skip.map((v) => esc(v.title)).join(', ')}</p></details>
+      </section>
+      <div class="stack">
+        <section class="card"><div class="card-h"><h3>Yazılı ödevler</h3><span class="chip">${F.odevler.filter((o) => o.status === 'done').length} / ${F.odevler.length}</span></div>
+          <p class="muted small">Cuma Blok 2’de ve pazar Fuzem bloğunda sıradaki ödev gösterilir.</p>
+          <ul class="tasks">${F.odevler.map((o) => row(o, 'odev')).join('')}</ul></section>
+        <section class="card"><div class="card-h"><h3>Haftanın Fuzem dersi</h3></div>
+          <p class="muted small">${fmtDate(parseD(F.weeklyFrom))}’ten itibaren her hafta sonu yayınlanan ders o hafta izlenir.</p>
+          <ul class="tasks">${weeks.slice(0, 20).map((w) => `<li class="${F.weekly[w] ? 'is-done' : ''}"><button class="check" data-act="fzWeekDone" data-id="${w}">${F.weekly[w] ? '✓' : ''}</button><div class="task-b"><span>${fmtDate(parseD(w))} haftası${w === wk ? ' (bu hafta)' : ''}</span></div></li>`).join('')}</ul></section>
+      </div>
+    </div>
+    <section class="card"><div class="card-h"><h3>Linkleri toplu ekle</h3></div>
+      <p class="muted small">Her satıra “başlık | link” yaz (ör. <code>Hadis Ders 05 | https://…</code>). Başlık videoların ya da ödevlerin adıyla eşleşirse link eklenir.</p>
+      <form data-form="fuzemBulk"><textarea name="bulk" rows="5" placeholder="Hadis Ders 05 | https://…&#10;Siyer 01 | https://…"></textarea><div class="btn-row end"><button class="btn">Linkleri ekle</button></div></form>
+    </section>`;
+  }
+  function fuzemItem(type, id) { const F = S.fuzem; if (!F) return null; return (type === 'odev' ? F.odevler : F.videos).find((x) => x.id === id) || null; }
 
   // -------------------------------------------------------------- ahır 🐴
   let shopCat = 'head';
@@ -1779,7 +2000,7 @@
   function icsExport() {
     if (!S.plan.blocks.length) return toast('Önce program oluştur.');
     const today = new Date(); const monday = addDays(today, -dow(today));
-    const until = parseD(S.profile.agsDate);
+    const until = isFixed() ? parseD([S.profile.agsDate, fixedPhase().to].sort()[0]) : parseD(S.profile.agsDate);
     const fmt = (d, mins) => { const x = new Date(d); x.setHours(0, mins, 0, 0); return `${x.getFullYear()}${pad(x.getMonth() + 1)}${pad(x.getDate())}T${pad(x.getHours())}${pad(x.getMinutes())}00`; };
     const untilS = `${until.getFullYear()}${pad(until.getMonth() + 1)}${pad(until.getDate())}T235900`;
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
@@ -1824,8 +2045,10 @@
     startBlock(el) {
       const b = S.plan.blocks.find((x) => x.id === el.dataset.id); if (!b) return;
       if (S.timer) { toast('Önce çalışan sayacı bitir.'); location.hash = '#study'; return; }
-      if (b.subjectId === 'deneme') { location.hash = '#exams'; toast('Denemeyi kâğıt üzerinde 110 dk süreyle çöz, sonra sonuçlarını buraya gir.'); S.done[`${dkey()}|${b.id}`] = true; save(); return; }
-      startTimer(b.subjectId, '', b.minutes, b.id);
+      if (b.subjectId === 'deneme') { location.hash = '#exams'; toast(b.kind === 'deneme-oabt' ? 'ÖABT denemesini 75 dk süreyle çöz, sonra sonuçlarını buraya gir.' : b.kind === 'analiz' ? 'Denemedeki her yanlışı hata defterine yaz.' : 'Denemeyi kâğıt üzerinde 110 dk süreyle çöz, sonra sonuçlarını buraya gir.'); S.done[`${dkey()}|${b.id}`] = true; save(); return; }
+      const tk = resolveTask(b, new Date()); const sid = tk.sid && subj(tk.sid) ? tk.sid : b.subjectId;
+      if (b.subjectId === 'tekrar' || !subj(sid)) { startTimer(subj('egitim') ? 'egitim' : examSubjects()[0].id, '', b.minutes, b.id); }
+      else startTimer(sid, '', b.minutes, b.id);
       location.hash = '#study'; render();
     },
     editBlock(el) {
@@ -1890,6 +2113,23 @@
       render();
     },
     daySummary(el) { showDaySummary(el.dataset.k); },
+    fzVideoDone(el) {
+      const v = fuzemItem('video', el.dataset.id); if (!v) return;
+      if (v.status === 'done') { v.status = 'todo'; save(); render(); return; }
+      v.status = 'done'; v.doneAt = dkey(); award(5, 'Fuzem videosu'); save(); render(); toast(`✓ ${v.title} izlendi`);
+    },
+    fzOdevDone(el) {
+      const o = fuzemItem('odev', el.dataset.id); if (!o) return;
+      if (o.status === 'done') { o.status = 'todo'; save(); render(); return; }
+      o.status = 'done'; o.doneAt = dkey(); award(10, 'Fuzem ödevi'); save(); render(); toast(`✓ ${o.title} ödevi tamam`);
+    },
+    fzWeekDone(el) { const F = S.fuzem; if (!F) return; const k = el.dataset.id; if (F.weekly[k]) delete F.weekly[k]; else { F.weekly[k] = 1; award(5, 'Haftanın Fuzem dersi'); } save(); render(); },
+    fzLink(el) {
+      const o = fuzemItem(el.dataset.type, el.dataset.id); if (!o) return;
+      openModal(`<h3>${esc(o.title)}</h3><label>Link<input name="link" type="url" value="${esc(o.link)}" placeholder="https://…"></label>
+        <div class="btn-row end"><button class="btn ghost" value="cancel" formnovalidate>Vazgeç</button><button class="btn" value="ok">Kaydet</button></div>`,
+      (v, f) => { o.link = String(f.link || '').trim(); save(); render(); });
+    },
     shopCat(el) { shopCat = el.dataset.c; render(); },
     buy(el) {
       const i = window.Mascot.item(el.dataset.id); if (!i) return;
@@ -1968,6 +2208,27 @@
       if (isNative) scheduleNative(R.enabled).then((r) => { if (r === 'denied' && R.enabled) toast('Bildirim izni verilmedi; telefon ayarlarından izin ver.', 4000); });
       else if (R.enabled && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().then(render);
       toast(R.enabled ? 'Hatırlatıcılar açık' : 'Hatırlatıcılar kapalı');
+    } else if (form.dataset.form === 'fuzemHome') {
+      if (S.fuzem) { S.fuzem.home = String(f.home || '').trim(); toast('Fuzem linki kaydedildi'); }
+    } else if (form.dataset.form === 'fuzemBulk') {
+      const norm = (x) => String(x).toLocaleLowerCase('tr-TR').replace(/[’'`]/g, '').replace(/\s+/g, ' ').trim();
+      let n = 0;
+      for (const line of String(f.bulk || '').split('\n')) {
+        const [t, u] = line.split('|').map((x) => (x || '').trim()); if (!t || !/^https?:\/\//i.test(u || '')) continue;
+        const item = [...S.fuzem.videos, ...S.fuzem.odevler].find((x) => norm(x.title).startsWith(norm(t)) || norm(t).startsWith(norm(x.title)));
+        if (item) { item.link = u; n++; }
+      }
+      toast(n ? `${n} link eklendi ✓` : 'Eşleşen başlık bulunamadı. Biçim: Başlık | https://…', 4500);
+    } else if (form.dataset.form === 'program') {
+      S.planMode = f.mode === 'auto' ? 'auto' : 'fixed';
+      const days = (pre) => [0, 1, 2, 3, 4].filter((i) => f[pre + i]);
+      S.profile.tezDays = days('tez'); S.profile.ylDays = days('yl');
+      S.profile.ylStart = f.ylStart || '14:00'; S.profile.ylMinutes = clamp(Number(f.ylMinutes) || 40, 10, 240);
+      S.profile.weak = examSubjects().map((x) => x.id).filter((id) => f['weak:' + id]);
+      S.links = S.links || {};
+      for (const x of [...examSubjects()]) { const u = String(f['link:' + x.id] || '').trim(); if (u) S.links[x.id] = u; else delete S.links[x.id]; }
+      if (S.planMode === 'fixed' && !S.fuzem) S.fuzem = defaultFuzem();
+      generatePlan(); toast('Program güncellendi');
     } else if (form.dataset.form === 'mascot') {
       S.mascotName = (f.name || '').trim().slice(0, 18) || 'Rüzgar'; toast(`Maskotunun adı artık ${S.mascotName} 🐴`);
     } else if (form.dataset.form === 'guard') {
@@ -2014,6 +2275,12 @@
   }
   if (migrated) { migrated = false; save(); setTimeout(() => toast('Sınav tarihi ÖSYM takvimine göre güncellendi: AGS 8 Mayıs 2027', 5000), 400); }
   if (S.needPlanRegen) { delete S.needPlanRegen; if (S.profile.onboarded) generatePlan(); save(); }
+  function checkPhaseChange() {
+    if (!isFixed() || !S.profile.onboarded) return;
+    const ph = fixedPhase();
+    if (S.plan.phaseId !== ph.id) { generateFixedPlan(); toast(`Yeni dönem: ${ph.name}. Program güncellendi; telefon takvimini yeniden ekle.`, 6000); }
+  }
+  checkPhaseChange();
   if (S.profile.onboarded && !S.plan.blocks.length) generatePlan();
   function welcomeGift() { S.awards = S.awards || {}; if (S.awards.welcome) return; S.awards.welcome = 1; award(30, 'Hoş geldin hediyesi'); save(); }
   if (S.profile.onboarded) setTimeout(welcomeGift, 1200);
@@ -2024,7 +2291,7 @@
   setInterval(() => { renderTimerChip(); if (current === 'study') tickTimer(); checkTimers(); }, 1000);
   setInterval(checkReminders, 30000); checkReminders();
   // gün değişince yeniden çiz
-  let lastDay = dkey(); setInterval(() => { if (dkey() !== lastDay) { lastDay = dkey(); render(); } }, 60000);
+  let lastDay = dkey(); setInterval(() => { if (dkey() !== lastDay) { lastDay = dkey(); checkPhaseChange(); render(); } }, 60000);
 
   initCloud();
   if (isNative) { scheduleNative(false); nativeSync(); takeLaunchTab(); setTimeout(() => renderWidgetMascots(), 1500); }

@@ -111,6 +111,19 @@ public class ScheduleWidget extends AppWidgetProvider {
 
         v.setTextViewText(R.id.s_count, s.daysLeft() >= 0 ? "AGS’ye " + s.daysLeft() + " gün" : "");
         v.setOnClickPendingIntent(R.id.s_root, HedefWidget.openIntent(context, "study", 10));
+        // şimdiki/sıradaki görevin linki varsa (Fuzem videosu, soru kaynağı) dokununca doğrudan açılır
+        JSONObject linkBlock = cur != null && !done.contains(cur.optString("id")) ? cur : s.nextBlock();
+        String url = linkBlock == null ? "" : linkBlock.optString("url", "");
+        if (url.startsWith("http")) {
+            android.content.Intent view = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            int fl = android.app.PendingIntent.FLAG_UPDATE_CURRENT;
+            if (android.os.Build.VERSION.SDK_INT >= 23) fl |= android.app.PendingIntent.FLAG_IMMUTABLE;
+            v.setOnClickPendingIntent(R.id.s_now, android.app.PendingIntent.getActivity(context, 12, view, fl));
+            v.setTextViewText(R.id.s_sub, sub + " · 🔗 dokun, aç");
+        } else {
+            v.setOnClickPendingIntent(R.id.s_now, HedefWidget.openIntent(context, "study", 10));
+        }
         return v;
     }
 }
