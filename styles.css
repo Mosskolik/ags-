@@ -451,3 +451,5 @@ code { font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-
 /* program bloklarında başlığın tamamı görünsün */
 .blocks:not(.compact) .block-body b { white-space: normal; overflow: visible; }
 .blocks:not(.compact) .block { align-items: flex-start; }
+
+.lnk-hint { display: block; margin-top: 4px; color: var(--muted); font-size: .78rem; }

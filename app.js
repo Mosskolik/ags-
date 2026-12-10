@@ -25,6 +25,18 @@
   const net = (d, y) => (Number(d) || 0) - (Number(y) || 0) / 4;
   const round1 = (v) => Math.round(v * 10) / 10;
 
+  // ------------------------------------------------ Fuzem linkleri (kayıt okunmadan önce tanımlı olmalı)
+  const FUZEM_HOME = 'https://portal.fuzem.com.tr/tr/dashboards';
+  // Hadis 04–12 ve rehberlik videosu aynı ders sayfasında; sayfa kaldığın yerden açılır
+  const FUZEM_COURSE = 'https://portal.fuzem.com.tr/tr/student/video/6a350de65b133c57ac441976';
+  const FUZEM_HW = 'https://portal.fuzem.com.tr/tr/student/homework/';
+  const FUZEM_ODEV_CODES = {
+    'od-s1': '6b12e419a60887946a5f49df', 'od-s2': '6b12e48da60887946a5f5ad2', 'od-s3': '6b12e4eca60887946a5f6c4e',
+    'od-s4': '6b12e56aa60887946a5f7fb6', 'od-s5': '6b12e5c8a60887946a5f91a6',
+    'od-k1': '6b12e675a60887946a5fb188', 'od-k2': '6b1426f8a60887946a60e674', 'od-k3': '6b12e6e0a60887946a5fcf0f', 'od-k4': '6b12e75da60887946a5fe3f5',
+    'od-h1': '6b14451ba60887946a611a1f', 'od-h2': '6b144588a60887946a612a1f', 'od-h3': '6b17c076a918f9d5e3cb22ab'
+  };
+
   // --------------------------------------------------------- android (APK)
   const Cap = window.Capacitor;
   const isNative = !!(Cap && typeof Cap.isNativePlatform === 'function' && Cap.isNativePlatform());
@@ -333,6 +345,7 @@
     m.dayRatings = { ...(s.dayRatings || {}) };
     if (Array.isArray(m.sessions)) m.sessions.forEach(compactSession);
     m.migrations = { ...(s.migrations || {}) };
+    if (m.fuzem && !m.migrations.fuzemLinksV1) { m.migrations.fuzemLinksV1 = 1; applyFuzemLinks(m.fuzem); }
     if (!m.migrations.subjOffV1) {
       m.migrations.subjOffV1 = 1;
       for (const sb of m.subjects || []) if (SUBJECTS_OFF_V1.includes(sb.id)) sb.off = true;
@@ -353,6 +366,7 @@
         if (sb.id === 'tib') { sb.off = false; sb.name = 'DKAB ÖABT (Fuzem)'; sb.short = 'ÖABT'; }
       }
       if (!m.fuzem) m.fuzem = defaultFuzem();
+      m.migrations.fuzemLinksV1 = 1;
       m.links = m.links || {};
       m.needPlanRegen = true;
     }
@@ -367,11 +381,17 @@
       .map((k) => ({ ...k, left: daysBetween(new Date(), parseD(k.d)) }));
   }
   function load() {
+    let raw = null;
     try {
-      const raw = localStorage.getItem(KEY);
+      raw = localStorage.getItem(KEY);
       if (!raw) return defaultState();
       return mergeDefaults(JSON.parse(raw));
-    } catch (e) { return defaultState(); }
+    } catch (e) {
+      // Kayıt okunamadı: üzerine yazılmadan önce yedeğini sakla (Ayarlar → Yedeği yükle ile geri alınabilir)
+      try { if (raw) localStorage.setItem(KEY + '.yedek-' + Date.now(), raw); } catch (e2) { /* yer yok */ }
+      if (window.console) console.error('Hedef AGS: kayıt okunamadı', e);
+      return defaultState();
+    }
   }
   let S = load();
   let cloud = null; let cloudT = null;
@@ -544,6 +564,14 @@
   const weekIndex = (d) => Math.floor((parseD(dkey(addDays(d, -dow(d)))) - new Date(2026, 11, 14)) / (7 * 864e5));
   const effSubject = (b, d = new Date()) => (b.rot && b.rot.length ? b.rot[((weekIndex(d) % b.rot.length) + b.rot.length) % b.rot.length] : b.subjectId);
 
+  /** Gömülü linkleri doldurur; kullanıcının elle girdiği farklı bir link varsa ona dokunmaz. */
+  function applyFuzemLinks(F) {
+    if (!F) return F;
+    if (!F.home) F.home = FUZEM_HOME;
+    for (const v of F.videos) if (v.status !== 'skip' && !v.link) v.link = FUZEM_COURSE;
+    for (const o of F.odevler) if (!o.link && FUZEM_ODEV_CODES[o.id]) o.link = FUZEM_HW + FUZEM_ODEV_CODES[o.id];
+    return F;
+  }
   function defaultFuzem() {
     const v = (id, title, due, status = 'todo') => ({ id, title, due: due || '', status, steps: {}, link: '' });
     const videos = [v('fz-h04', 'Hadis Ders 04 (kalan yarısı)', '2026-12-20')];
@@ -554,7 +582,7 @@
     for (let i = 1; i <= 5; i++) odevler.push(v('od-s' + i, `Siyer ${String(i).padStart(2, '0')}`));
     for (let i = 1; i <= 4; i++) odevler.push(v('od-k' + i, `Kur’an tarihi ${String(i).padStart(2, '0')}`));
     for (let i = 1; i <= 3; i++) odevler.push(v('od-h' + i, `Hadis ${String(i).padStart(2, '0')}`));
-    return { home: '', total: 56, doneBefore: 35, videos, odevler, weekly: {}, weeklyFrom: '2026-12-28' };
+    return applyFuzemLinks({ home: '', total: 56, doneBefore: 35, videos, odevler, weekly: {}, weeklyFrom: '2026-12-28' });
   }
 
   /** Haftalık sabit şablon: hafta içi 6 saat, cumartesi 5, pazar 4 saat; tez/YL saatleri korunur. */
@@ -618,7 +646,9 @@
   function resolveTask(b, d = new Date()) {
     const sid = effSubject(b, d); const home = (S.fuzem && S.fuzem.home) || '';
     const short = subj(sid)?.short || subjName(sid); const nm = subj(sid)?.name || subjName(sid);
-    const fzVideo = (v) => ({ sid, title: `Fuzem: ${v.title}`, sub: `1 kayıt · 1,5x izle · not al · 15 soru${v.due ? ` · son gün ${fmtDate(parseD(v.due))}` : ''}`, url: v.link || home, linkLabel: v.link ? 'Videoyu aç' : 'Fuzem’i aç', fzVideo: v.id });
+    const fzVideo = (v) => ({ sid, title: `Fuzem: ${v.title}`, sub: `1 kayıt · 1,5x izle · not al · 15 soru${v.due ? ` · son gün ${fmtDate(parseD(v.due))}` : ''}`,
+      url: v.link || home, linkLabel: v.link === FUZEM_COURSE ? 'Ders sayfasını aç' : v.link ? 'Videoyu aç' : 'Fuzem’i aç',
+      hint: v.link === FUZEM_COURSE ? 'Ders sayfası kaldığın yerden açılır; listede bu videoyu seç.' : '', fzVideo: v.id });
     const fzWeek = () => ({ sid, title: 'Bu haftanın Fuzem dersi', sub: 'Hafta sonu yayınlanan dersi bu hafta izle · not + 15 soru', url: home, linkLabel: 'Fuzem’i aç', fzWeek: weekKeyOf(d) });
     const fzOdev = (o) => ({ sid, title: `Fuzem ödevi: ${o.title}`, sub: 'Yazılı ödevi hazırla ve Fuzem’e yükle', url: o.link || home, linkLabel: o.link ? 'Ödevi aç' : 'Fuzem’i aç', fzOdev: o.id });
     const oabtSoru = () => { const q = soruLink('tib'); return { sid, title: 'ÖABT soru + tekrar', sub: '15–20 soru + notlarını tekrar et', url: q.url, linkLabel: q.label }; };
@@ -646,6 +676,7 @@
   /** Blok satırındaki bağlantılar ve Fuzem işaretleri. */
   function taskLinks(task) {
     const a = [];
+    const hint = task.hint ? `<small class="lnk-hint">💡 ${esc(task.hint)}</small>` : '';
     if (task.url) a.push(`<a class="lnk" href="${esc(task.url)}" target="_blank" rel="noopener">🔗 ${esc(task.linkLabel || 'Aç')}</a>`);
     else if (task.fzVideo || task.fzOdev || task.fzWeek) a.push('<a class="lnk warn" href="#fuzem">🔗 Fuzem linkini ekle</a>');
     if (task.url2) a.push(`<a class="lnk" href="${esc(task.url2)}" target="_blank" rel="noopener">📝 ${esc(task.link2Label || 'Soru')}</a>`);
@@ -653,7 +684,7 @@
     if (task.fzVideo) a.push(`<button class="lnk" data-act="fzVideoDone" data-id="${task.fzVideo}">✓ İzledim</button>`);
     if (task.fzOdev) a.push(`<button class="lnk" data-act="fzOdevDone" data-id="${task.fzOdev}">✓ Ödevi yükledim</button>`);
     if (task.fzWeek) a.push(`<button class="lnk" data-act="fzWeekDone" data-id="${task.fzWeek}">✓ Bu haftanın dersini izledim</button>`);
-    return a.length ? `<div class="block-links">${a.join('')}</div>` : '';
+    return a.length ? `<div class="block-links">${a.join('')}</div>${hint}` : hint;
   }
 
   // ------------------------------------------------------------ plan engine
@@ -1844,7 +1875,7 @@
     const weeks = []; for (let d = parseD(F.weeklyFrom); dkey(d) <= S.profile.agsDate && weeks.length < 24; d = addDays(d, 7)) weeks.push(dkey(addDays(d, -dow(d))));
     const row = (o, type) => `<li class="${o.status === 'done' ? 'is-done' : ''}">
         <button class="check" data-act="${type === 'odev' ? 'fzOdevDone' : 'fzVideoDone'}" data-id="${o.id}" aria-label="Tamamlandı">${o.status === 'done' ? '✓' : ''}</button>
-        <div class="task-b"><span>${esc(o.title)}</span><small class="muted">${o.due && o.status !== 'done' ? `son gün ${fmtDate(parseD(o.due))} · ` : ''}${o.link ? 'link eklendi' : 'link yok'}</small></div>
+        <div class="task-b"><span>${esc(o.title)}</span><small class="muted">${o.due && o.status !== 'done' ? `son gün ${fmtDate(parseD(o.due))} · ` : ''}${o.link === FUZEM_COURSE ? 'ders sayfası · kaldığın yerden açılır' : o.link ? 'link hazır' : 'link yok'}</small></div>
         ${o.link ? `<a class="lnk" href="${esc(o.link)}" target="_blank" rel="noopener">🔗 Aç</a>` : ''}
         <button class="icon-btn" data-act="fzLink" data-type="${type}" data-id="${o.id}" title="Linki düzenle">✎</button></li>`;
     return `
@@ -1852,6 +1883,7 @@
       <div class="card-h"><h3>Fuzem — ÖABT videoları</h3><b>${watched} / ${watchable}</b></div>
       ${progressBar(watched / watchable, 'var(--accent)')}
       <p class="muted small">${F.total} videonun ${skip.length}’i (Tecvid) izlenmeyecek. ${hadisLeft.length ? `Hadis: ${hadisLeft.length} video, 20 Aralık’a ${hDue} gün${hDue > 0 ? ` → günde ~${Math.ceil(hadisLeft.length / Math.max(1, hDue))} video` : ''}.` : 'Hadis videoları tamam ✓'}</p>
+      <p class="muted small">Linkler hazır: Hadis 04–12 ve rehberlik videosu aynı ders sayfasında (kaldığın yerden açılır), her ödev kendi sayfasında. Fuzem’e giriş yapmış olman yeterli.</p>
       <form data-form="fuzemHome" class="name-row"><input name="home" value="${esc(F.home)}" placeholder="Fuzem ana sayfa linki (https://…)" aria-label="Fuzem ana sayfa linki"><button class="btn sm">Kaydet</button></form>
     </section>
     <div class="two-col">
@@ -1868,7 +1900,7 @@
           <ul class="tasks">${weeks.slice(0, 20).map((w) => `<li class="${F.weekly[w] ? 'is-done' : ''}"><button class="check" data-act="fzWeekDone" data-id="${w}">${F.weekly[w] ? '✓' : ''}</button><div class="task-b"><span>${fmtDate(parseD(w))} haftası${w === wk ? ' (bu hafta)' : ''}</span></div></li>`).join('')}</ul></section>
       </div>
     </div>
-    <section class="card"><div class="card-h"><h3>Linkleri toplu ekle</h3></div>
+    <section class="card"><div class="card-h"><h3>Link değiştir / ekle</h3></div>
       <p class="muted small">Her satıra “başlık | link” yaz (ör. <code>Hadis Ders 05 | https://…</code>). Başlık videoların ya da ödevlerin adıyla eşleşirse link eklenir.</p>
       <form data-form="fuzemBulk"><textarea name="bulk" rows="5" placeholder="Hadis Ders 05 | https://…&#10;Siyer 01 | https://…"></textarea><div class="btn-row end"><button class="btn">Linkleri ekle</button></div></form>
     </section>`;
