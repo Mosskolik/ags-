@@ -24,10 +24,17 @@ public final class HedefState {
         return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
-    static HedefState load(Context ctx) {
+    // Son okunan durum: odak bekçisi bunu her 4 saniyede ister; metin değişmedikçe yeniden çözümlenmez.
+    private static String cachedRaw = null;
+    private static JSONObject cachedJson = null;
+
+    static synchronized HedefState load(Context ctx) {
         try {
             String raw = prefs(ctx).getString(KEY_STATE, null);
-            if (raw != null) return new HedefState(new JSONObject(raw));
+            if (raw != null) {
+                if (!raw.equals(cachedRaw)) { cachedJson = new JSONObject(raw); cachedRaw = raw; }
+                return new HedefState(cachedJson);
+            }
         } catch (Exception ignored) { }
         return new HedefState(new JSONObject());
     }

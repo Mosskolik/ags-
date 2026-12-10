@@ -61,11 +61,12 @@ public class MediaWatchService extends NotificationListenerService {
                 if (channel == null || channel.isEmpty()) channel = md.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE);
                 if (title == null || title.isEmpty()) continue;
                 boolean lesson = isLesson(title, channel, s);
-                HedefState.prefs(c).edit()
-                        .putString("lastMediaTitle", title)
-                        .putString("lastMediaChannel", channel == null ? "" : channel)
-                        .putString("lastMediaVerdict", lesson ? "lesson" : "other")
-                        .apply();
+                // diske yalnızca video değişince yaz (her 4 saniyede bir yazmasın)
+                android.content.SharedPreferences pr = HedefState.prefs(c);
+                String ch0 = channel == null ? "" : channel, v0 = lesson ? "lesson" : "other";
+                if (!title.equals(pr.getString("lastMediaTitle", "")) || !ch0.equals(pr.getString("lastMediaChannel", "")) || !v0.equals(pr.getString("lastMediaVerdict", ""))) {
+                    pr.edit().putString("lastMediaTitle", title).putString("lastMediaChannel", ch0).putString("lastMediaVerdict", v0).apply();
+                }
                 if (!playing) return NONE;
                 return lesson ? LESSON : OTHER;
             }

@@ -36,7 +36,8 @@ public class WidgetRefreshReceiver extends BroadcastReceiver {
                 if (st > now && st < next) next = st;
                 if (en > now && en < next) next = en;
             }
-            if (next - now > 15 && now >= 6 * 60) next = now + 15; // gün içinde en geç 15 dk'da bir
+            boolean boundary = true; // blok başlangıcı/bitişi ya da gece yarısı: tam zamanında
+            if (next - now > 15 && now >= 6 * 60) { next = now + 15; boundary = false; } // ara yenileme: esnek
             Calendar c = Calendar.getInstance();
             c.set(Calendar.SECOND, 5);
             c.set(Calendar.MILLISECOND, 0);
@@ -51,7 +52,7 @@ public class WidgetRefreshReceiver extends BroadcastReceiver {
             PendingIntent pi = PendingIntent.getBroadcast(context, 77, i, flags);
             AlarmManager am = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             if (am == null) return;
-            boolean exact = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms();
+            boolean exact = boundary && (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms());
             if (Build.VERSION.SDK_INT >= 23) {
                 if (exact) am.setExactAndAllowWhileIdle(AlarmManager.RTC, at, pi);
                 else am.setAndAllowWhileIdle(AlarmManager.RTC, at, pi);

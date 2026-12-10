@@ -32,7 +32,18 @@
   let nativeT = null;
   function scheduleNativeSoon() { if (!isNative) return; clearTimeout(nativeT); nativeT = setTimeout(scheduleNative, 1200); }
   /** Telefonun kendi alarm sistemine bildirim kurar: uygulama kapalıyken de çalar. */
+  let lastNativeSig = '';
+  /** Bildirimleri etkileyen her şeyin özeti: değişmediyse hiçbir şeyi yeniden kurma. */
+  function nativeSig() {
+    const t = S.timer; const R = S.reminders; const P = S.profile;
+    return JSON.stringify([dkey(), R.enabled, R.morning, R.evening, R.blocks, P.hours, P.agsDate, P.oabtDate, P.brk,
+      S.plan.generatedAt, S.plan.blocks.length, S.plan.blocks.map((b) => b.id + b.dow + b.start + b.minutes + b.subjectId).join(','),
+      t ? [t.running, t.startedAt, t.acc, t.target, t.alerted] : null, S.brk ? S.brk.endsAt : null]);
+  }
   async function scheduleNative(askPermission = false) {
+    const sig = nativeSig();
+    if (!askPermission && sig === lastNativeSig) return 'same';
+    lastNativeSig = sig;
     await nativeTimerAlarms();
     const LN = plugin('LocalNotifications'); if (!LN) return 'none';
     try {
@@ -143,6 +154,7 @@
   const lessonKeywords = () => (S.guard.media && Array.isArray(S.guard.media.keywords) ? S.guard.media.keywords : DEFAULT_LESSON_KEYWORDS);
   let syncT = null;
   function nativeSyncSoon() { if (!isNative) return; clearTimeout(syncT); syncT = setTimeout(nativeSync, 800); }
+  let lastSnapJson = '';
   function nativeSync() {
     const H = plugin('Hedef'); if (!H) return;
     const today = new Date(); const k = dkey(today); const g = S.guard || {};
@@ -157,7 +169,10 @@
         media: { enabled: !!(g.media && g.media.enabled), channels: (g.media && g.media.channels) || [], keywords: lessonKeywords() } },
       quotes: window.QUOTES, coins: S.coins || 0, mascotName: S.mascotName || 'Rüzgar'
     };
-    H.update({ json: JSON.stringify(snap) }).catch(() => {});
+    const json = JSON.stringify(snap);
+    if (json === lastSnapJson) return; // widget ve bekçi zaten güncel
+    lastSnapJson = json;
+    H.update({ json }).catch(() => { lastSnapJson = ''; });
   }
   async function takeLaunchTab() {
     const H = plugin('Hedef'); if (!H) return;
@@ -313,6 +328,7 @@
     const m = { ...d, ...s, profile: { ...d.profile, ...s.profile }, reminders: { ...d.reminders, ...s.reminders }, plan: { ...d.plan, ...s.plan }, guard: { ...d.guard, ...(s.guard || {}), media: { ...d.guard.media, ...((s.guard || {}).media || {}) } }, look: { ...(s.look || {}) }, awards: { ...(s.awards || {}) } };
     // eski tahmini tarihi ÖSYM'nin açıkladığı resmi tarihle değiştir
     m.dayRatings = { ...(s.dayRatings || {}) };
+    if (Array.isArray(m.sessions)) m.sessions.forEach(compactSession);
     m.migrations = { ...(s.migrations || {}) };
     if (!m.migrations.subjOffV1) {
       m.migrations.subjOffV1 = 1;
@@ -386,7 +402,15 @@
   const subjColor = (id) => (id === 'deneme' ? '#0f5c4d' : (subj(id)?.color || '#64748b'));
 
   // -------------------------------------------------------------- analytics
-  function minutesOn(dateK) { return S.sessions.filter((s) => s.date === dateK).reduce((a, s) => a + s.minutes, 0); }
+  // gün → toplam dakika; kayıt listesi değişince yeniden hesaplanır (seri ve grafikler bunu sık çağırır)
+  let minCache = null;
+  function minutesOn(dateK) {
+    if (!minCache || minCache.ref !== S.sessions || minCache.n !== S.sessions.length) {
+      const map = new Map(); for (const x of S.sessions) map.set(x.date, (map.get(x.date) || 0) + x.minutes);
+      minCache = { ref: S.sessions, n: S.sessions.length, map };
+    }
+    return minCache.map.get(dateK) || 0;
+  }
   function goalOn(d) { return Math.round((S.profile.hours[dow(d)] || 0) * 60); }
   function rangeMinutes(days) {
     const out = []; const today = new Date();
@@ -1121,6 +1145,10 @@
     }, null, () => stopAlarm());
   }
   function checkTimers() {
+    // APK'da uygulama arka plandayken karışma: Android'in çalar saat alarmı çalsın, uygulamayı
+    // açsın; ekrana gelince (visibilitychange) pencere burada gösterilir. Aksi hâlde JS alarmı
+    // iptal edip görünmeyen bir pencere açıyordu.
+    if (isNative && document.hidden) return;
     if (S.timer && S.timer.running && !S.timer.alerted && timerElapsed() >= S.timer.target * 60000) timeUp();
     if (S.brk && breakLeft() <= 0) breakOver();
     const bl = $('#break-left'); if (bl && S.brk) { const sec = Math.max(0, Math.ceil(breakLeft() / 1000)); bl.textContent = `${pad(Math.floor(sec / 60))}:${pad(sec % 60)}`; }
@@ -1198,11 +1226,19 @@
       <label>Not<input name="note" value="${esc(x.note || '')}" placeholder="Ör. yanlış yaptığım soru tipleri"></label>
       <div class="btn-row end"><button class="btn ghost" value="cancel" formnovalidate>Vazgeç</button><button class="btn" value="ok">Kaydet</button></div>`;
   }
+  /** Boş alanları atar: aynı bilgi, daha küçük kayıt (hesap eşitlemesinin 250 KB sınırı için). */
+  function compactSession(x) {
+    if (!x.topicId) delete x.topicId;
+    if (!x.note) delete x.note;
+    if (!x.blank) delete x.blank;
+    if (!x.questions) { delete x.questions; delete x.correct; delete x.wrong; }
+    return x;
+  }
   function saveSession(f, extra = {}) {
     const correct = Number(f.correct) || 0, wrong = Number(f.wrong) || 0, blank = Number(f.blank) || 0;
     const sess = { id: uid(), date: f.date || dkey(), subjectId: f.subjectId, topicId: f.topicId || '', minutes: Number(f.minutes) || 0, correct, wrong, blank, questions: correct + wrong + blank, note: f.note || '', ...extra };
     if (sess.minutes <= 0) return;
-    S.sessions.push(sess);
+    S.sessions.push(compactSession(sess));
     if (f.topicStatus !== '' && f.topicStatus != null && sess.topicId) {
       const t = subj(sess.subjectId)?.topics.find((x) => x.id === sess.topicId); if (t) setTopicStatus(t, Number(f.topicStatus));
     } else if (sess.topicId) {
